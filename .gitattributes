@@ -1,2 +1,385 @@
 # Auto detect text files and perform LF normalization
 * text=auto
+/*
+Neighborhood Community Skills Exchange - Single-file React component
+Instructions:
+1. Create a React app (e.g. `npx create-react-app my-app` or Vite).
+2. Install Tailwind CSS following official Tailwind + CRA or Vite setup.
+3. Replace src/App.jsx with this file's contents. Ensure Tailwind is configured.
+4. Run `npm start`.
+
+What this component includes:
+- Local mock database (localStorage) for users, offers, requests and transactions.
+- User profile creation/editing with skill tags and brief bio.
+- Listing of offers (skills) and requests (tasks needed).
+- Simple points/credits exchange system: earn points for completing a task and spend points to request services.
+- Basic verification flag and ratings system.
+- Search and filter by category and type (offer/request).
+- Lightweight UI built with Tailwind; responsive grid/list views.
+
+Notes / Next steps (ideas):
+- Replace localStorage with real backend (Firebase / Node + MongoDB).
+- Add authentication (email/phone) and real verification.
+- Add image upload, messaging (socket or Firebase), scheduling calendar.
+- Add payment gateway or points purchase for sustainability.
+
+*/
+import React, { useEffect, useState } from "react";
+
+const SAMPLE_USERS = [
+  { id: "u1", name: "Aisha Khan", skills: ["Gardening", "Plant Care"], credits: 120, verified: true, rating: 4.8, reviews: 12, bio: "Community gardener; I help with planting and lawn care." },
+  { id: "u2", name: "Omar Aziz", skills: ["Tutoring", "Math"], credits: 60, verified: false, rating: 4.6, reviews: 8, bio: "Experienced math tutor for ages 8-16." },
+  { id: "u3", name: "Maya Patel", skills: ["Computer Help", "Phone Setup"], credits: 30, verified: true, rating: 4.9, reviews: 20, bio: "Help with computers, basic troubleshooting, and lessons." }
+];
+
+const SAMPLE_OFFERS = [
+  { id: "o1", userId: "u1", title: "Gardening - lawn care and planting", category: "Gardening", description: "2-3 hours lawn care or planting per session.", priceCredits: 20, rating: 4.8 },
+  { id: "o2", userId: "u2", title: "Math Tutoring (GCSE-equivalent)", category: "Tutoring", description: "One-hour tutoring sessions focusing on algebra and geometry.", priceCredits: 30, rating: 4.6 },
+  { id: "o3", userId: "u3", title: "Computer Troubleshooting", category: "Computer Help", description: "Setup, virus scan, and basic lessons.", priceCredits: 25, rating: 4.9 }
+];
+
+const SAMPLE_REQUESTS = [
+  { id: "r1", userId: "u4", title: "After-school childcare - 2 days/week", category: "Childcare", description: "Looking for someone to pick up and watch child for 2 hours after school.", offeredCredits: 40 },
+  { id: "r2", userId: "u5", title: "Clean my 2BHK once a week", category: "Cleaning", description: "Regular weekly cleaning for about 2 hours.", offeredCredits: 25 }
+];
+
+function uid(prefix = "id") {
+  return prefix + Math.random().toString(36).slice(2, 9);
+}
+
+function useLocalStorage(key, initial) {
+  const [state, setState] = useState(() => {
+    try {
+      const raw = localStorage.getItem(key);
+      return raw ? JSON.parse(raw) : initial;
+    } catch (e) {
+      return initial;
+    }
+  });
+  useEffect(() => {
+    localStorage.setItem(key, JSON.stringify(state));
+  }, [key, state]);
+  return [state, setState];
+}
+
+export default function App() {
+  const [users, setUsers] = useLocalStorage("se_users", SAMPLE_USERS);
+  const [offers, setOffers] = useLocalStorage("se_offers", SAMPLE_OFFERS);
+  const [requests, setRequests] = useLocalStorage("se_requests", SAMPLE_REQUESTS);
+  const [currentUserId, setCurrentUserId] = useLocalStorage("se_currentUser", users[0]?.id || null);
+
+  const [view, setView] = useState("browse"); // browse, myprofile, createOffer, createRequest
+  const [filter, setFilter] = useState({ q: "", category: "All", type: "All" });
+  const [message, setMessage] = useState(null);
+
+  useEffect(() => {
+    if (!currentUserId && users.length) {
+      setCurrentUserId(users[0].id);
+    }
+  }, [users, currentUserId, setCurrentUserId]);
+
+  function addUser(data) {
+    const newUser = { id: uid("u"), credits: 50, rating: 0, reviews: 0, verified: false, ...data };
+    setUsers(prev => [...prev, newUser]);
+    setCurrentUserId(newUser.id);
+    setMessage({ type: "success", text: "Profile created and logged in." });
+  }
+
+  function updateUser(id, updates) {
+    setUsers(prev => prev.map(u => (u.id === id ? { ...u, ...updates } : u)));
+    setMessage({ type: "success", text: "Profile updated." });
+  }
+
+  function addOffer(data) {
+    const newOffer = { id: uid("o"), userId: currentUserId, ...data };
+    setOffers(prev => [newOffer, ...prev]);
+    setMessage({ type: "success", text: "Offer posted." });
+  }
+
+  function addRequest(data) {
+    const newReq = { id: uid("r"), userId: currentUserId, ...data };
+    setRequests(prev => [newReq, ...prev]);
+    setMessage({ type: "success", text: "Request posted." });
+  }
+
+  function completeExchange(providerId, consumerId, credits, note) {
+    // transfer credits from consumer to provider — consumer must have enough
+    setUsers(prev => prev.map(u => {
+      if (u.id === providerId) return { ...u, credits: (u.credits || 0) + credits };
+      if (u.id === consumerId) return { ...u, credits: Math.max(0, (u.credits || 0) - credits) };
+      return u;
+    }));
+    setMessage({ type: "success", text: `Exchange completed: ${credits} credits moved.` });
+  }
+
+  function rateUser(userId, score) {
+    setUsers(prev => prev.map(u => {
+      if (u.id !== userId) return u;
+      const newReviews = (u.reviews || 0) + 1;
+      const newRating = ((u.rating || 0) * (u.reviews || 0) + score) / newReviews;
+      return { ...u, reviews: newReviews, rating: Math.round(newRating * 10) / 10 };
+    }));
+  }
+
+  function filteredListings() {
+    const q = filter.q.trim().toLowerCase();
+    const category = filter.category;
+    const showingOffers = offers.filter(o => {
+      if (category !== "All" && o.category !== category) return false;
+      if (q && !(o.title.toLowerCase().includes(q) || o.description.toLowerCase().includes(q))) return false;
+      return true;
+    });
+    const showingRequests = requests.filter(r => {
+      if (category !== "All" && r.category !== category) return false;
+      if (q && !(r.title.toLowerCase().includes(q) || r.description.toLowerCase().includes(q))) return false;
+      return true;
+    });
+    return { showingOffers, showingRequests };
+  }
+
+  const categories = Array.from(new Set([...offers.map(o => o.category), ...requests.map(r => r.category), ...users.flatMap(u => u.skills || [])]));
+  categories.unshift("All");
+
+  const currentUser = users.find(u => u.id === currentUserId) || null;
+
+  return (
+    <div className="min-h-screen bg-gray-50 p-6">
+      <div className="max-w-6xl mx-auto">
+        <header className="flex items-center justify-between mb-6">
+          <div>
+            <h1 className="text-2xl font-semibold">Neighborhood Skills Exchange</h1>
+            <p className="text-sm text-gray-600">Share skills — earn credits — help neighbours</p>
+          </div>
+          <div className="flex items-center gap-4">
+            <select
+              value={currentUserId || ""}
+              onChange={e => setCurrentUserId(e.target.value)}
+              className="border px-3 py-2 rounded"
+            >
+              {users.map(u => (
+                <option key={u.id} value={u.id}>{u.name}</option>
+              ))}
+              <option value="create">-- Create new profile --</option>
+            </select>
+            <button className="bg-blue-600 text-white px-3 py-2 rounded" onClick={() => setView("myprofile")}>My profile</button>
+            <button className="bg-green-600 text-white px-3 py-2 rounded" onClick={() => setView("createOffer")}>Offer a skill</button>
+            <button className="bg-yellow-600 text-white px-3 py-2 rounded" onClick={() => setView("createRequest")}>Request help</button>
+          </div>
+        </header>
+
+        {message && (
+          <div className={`p-3 mb-4 rounded ${message.type === 'success' ? 'bg-green-50 border border-green-200' : 'bg-red-50 border border-red-200'}`}>
+            {message.text}
+          </div>
+        )}
+
+        <main className="grid grid-cols-1 md:grid-cols-3 gap-6">
+          <section className="md:col-span-2">
+            <div className="bg-white p-4 rounded shadow">
+              <div className="flex gap-3 items-center mb-4">
+                <input value={filter.q} onChange={e => setFilter({...filter, q: e.target.value})} placeholder="Search offers or requests..." className="flex-1 border rounded px-3 py-2" />
+                <select value={filter.category} onChange={e => setFilter({...filter, category: e.target.value})} className="border rounded px-3 py-2">
+                  {categories.map(c => <option key={c} value={c}>{c}</option>)}
+                </select>
+                <select value={filter.type} onChange={e => setFilter({...filter, type: e.target.value})} className="border rounded px-3 py-2">
+                  <option>All</option>
+                  <option>Offers</option>
+                  <option>Requests</option>
+                </select>
+              </div>
+
+              {/* Listing Area */}
+              {view === 'browse' && (
+                <Listings
+                  offers={filteredListings().showingOffers}
+                  requests={filteredListings().showingRequests}
+                  users={users}
+                  onAcceptOffer={(offer) => {
+                    // simulate completing exchange: consumer = currentUser, provider = offer.userId
+                    if (!currentUser) { setMessage({type:'error', text:'Select or create a profile first.'}); return; }
+                    if ((currentUser.credits || 0) < offer.priceCredits) { setMessage({type:'error', text:'Not enough credits. Earn more by offering services.'}); return; }
+                    completeExchange(offer.userId, currentUser.id, offer.priceCredits);
+                  }}
+                  onAcceptRequest={(req) => {
+                    if (!currentUser) { setMessage({type:'error', text:'Select or create a profile first.'}); return; }
+                    // provider accepts the request and earns offeredCredits
+                    completeExchange(currentUser.id, req.userId, req.offeredCredits);
+                    // optionally remove request
+                    setRequests(prev => prev.filter(r => r.id !== req.id));
+                  }}
+                  onRateUser={rateUser}
+                />
+              )}
+
+              {view === 'createOffer' && (
+                <CreateOfferForm onSubmit={data => { addOffer(data); setView('browse'); }} categories={categories} />
+              )}
+
+              {view === 'createRequest' && (
+                <CreateRequestForm onSubmit={data => { addRequest(data); setView('browse'); }} categories={categories} />
+              )}
+
+              {view === 'myprofile' && currentUser && (
+                <ProfileEditor user={currentUser} onSave={data => updateUser(currentUser.id, data)} />
+              )}
+
+            </div>
+          </section>
+
+          <aside className="md:col-span-1">
+            <div className="bg-white p-4 rounded shadow mb-4">
+              <h3 className="font-semibold">Account</h3>
+              {currentUser ? (
+                <div className="mt-3">
+                  <p className="text-sm">{currentUser.name}</p>
+                  <p className="text-xs text-gray-500">Credits: <span className="font-medium">{currentUser.credits}</span></p>
+                  <p className="text-xs text-gray-500">Rating: {currentUser.rating || 0} ({currentUser.reviews || 0} reviews)</p>
+                  <p className="text-xs text-gray-500">Verified: {currentUser.verified ? 'Yes' : 'No'}</p>
+                </div>
+              ) : (
+                <div className="mt-3 text-sm text-gray-500">No user selected</div>
+              )}
+
+              <div className="mt-4">
+                <button onClick={() => setView('myprofile')} className="w-full bg-indigo-600 text-white py-2 rounded">Edit Profile</button>
+              </div>
+            </div>
+
+            <div className="bg-white p-4 rounded shadow">
+              <h3 className="font-semibold">Community Snapshot</h3>
+              <p className="text-sm text-gray-600 mt-2">Users: {users.length}</p>
+              <p className="text-sm text-gray-600">Offers: {offers.length}</p>
+              <p className="text-sm text-gray-600">Requests: {requests.length}</p>
+
+              <div className="mt-3">
+                <h4 className="font-medium">Top Categories</h4>
+                <ul className="text-sm text-gray-700 mt-2">
+                  {categories.slice(0,5).map(c => <li key={c}>{c}</li>)}
+                </ul>
+              </div>
+            </div>
+
+          </aside>
+        </main>
+
+        <footer className="text-center text-xs text-gray-500 mt-8">Prototype — data stored locally. Replace with backend for production.</footer>
+      </div>
+    </div>
+  );
+}
+
+function Listings({ offers, requests, users, onAcceptOffer, onAcceptRequest, onRateUser }) {
+  return (
+    <div className="space-y-6">
+      <div>
+        <h2 className="text-lg font-semibold mb-3">Available Skills (Offers)</h2>
+        <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+          {offers.map(o => (
+            <div key={o.id} className="border rounded p-3 bg-white">
+              <h3 className="font-medium">{o.title}</h3>
+              <p className="text-xs text-gray-600">{o.category} • {o.priceCredits} credits</p>
+              <p className="text-sm mt-2">{o.description}</p>
+              <div className="mt-3 flex gap-2">
+                <button className="px-3 py-1 rounded bg-blue-600 text-white text-sm" onClick={() => onAcceptOffer(o)}>Request Service</button>
+                <button className="px-3 py-1 rounded bg-gray-100 text-sm" onClick={() => onRateUser(o.userId, 5)}>Give 5★</button>
+              </div>
+            </div>
+          ))}
+        </div>
+      </div>
+
+      <div>
+        <h2 className="text-lg font-semibold mb-3">Open Requests</h2>
+        <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+          {requests.map(r => (
+            <div key={r.id} className="border rounded p-3 bg-white">
+              <h3 className="font-medium">{r.title}</h3>
+              <p className="text-xs text-gray-600">{r.category} • Offering {r.offeredCredits} credits</p>
+              <p className="text-sm mt-2">{r.description}</p>
+              <div className="mt-3 flex gap-2">
+                <button className="px-3 py-1 rounded bg-green-600 text-white text-sm" onClick={() => onAcceptRequest(r)}>Accept Request</button>
+              </div>
+            </div>
+          ))}
+        </div>
+      </div>
+    </div>
+  );
+}
+
+function CreateOfferForm({ onSubmit, categories }) {
+  const [title, setTitle] = useState("");
+  const [category, setCategory] = useState(categories[1] || "General");
+  const [description, setDescription] = useState("");
+  const [priceCredits, setPriceCredits] = useState(20);
+  return (
+    <div>
+      <h3 className="font-semibold mb-3">Create an Offer</h3>
+      <div className="space-y-3">
+        <input value={title} onChange={e=>setTitle(e.target.value)} placeholder="Offer title" className="w-full border px-3 py-2 rounded" />
+        <select value={category} onChange={e=>setCategory(e.target.value)} className="w-full border px-3 py-2 rounded">
+          {categories.filter(c=>c!=='All').map(c=> <option key={c} value={c}>{c}</option>)}
+        </select>
+        <textarea value={description} onChange={e=>setDescription(e.target.value)} placeholder="Short description" className="w-full border px-3 py-2 rounded" />
+        <div className="flex gap-2">
+          <input type="number" value={priceCredits} onChange={e=>setPriceCredits(Number(e.target.value))} className="border px-3 py-2 rounded w-32" />
+          <span className="text-sm text-gray-500">credits per session</span>
+        </div>
+        <div className="flex gap-2">
+          <button onClick={()=> onSubmit({title, category, description, priceCredits})} className="bg-blue-600 text-white px-3 py-2 rounded">Post Offer</button>
+        </div>
+      </div>
+    </div>
+  );
+}
+
+function CreateRequestForm({ onSubmit, categories }) {
+  const [title, setTitle] = useState("");
+  const [category, setCategory] = useState(categories[1] || "General");
+  const [description, setDescription] = useState("");
+  const [offeredCredits, setOfferedCredits] = useState(20);
+  return (
+    <div>
+      <h3 className="font-semibold mb-3">Create a Request</h3>
+      <div className="space-y-3">
+        <input value={title} onChange={e=>setTitle(e.target.value)} placeholder="Request title" className="w-full border px-3 py-2 rounded" />
+        <select value={category} onChange={e=>setCategory(e.target.value)} className="w-full border px-3 py-2 rounded">
+          {categories.filter(c=>c!=='All').map(c=> <option key={c} value={c}>{c}</option>)}
+        </select>
+        <textarea value={description} onChange={e=>setDescription(e.target.value)} placeholder="Short description" className="w-full border px-3 py-2 rounded" />
+        <div className="flex gap-2">
+          <input type="number" value={offeredCredits} onChange={e=>setOfferedCredits(Number(e.target.value))} className="border px-3 py-2 rounded w-32" />
+          <span className="text-sm text-gray-500">credits offered</span>
+        </div>
+        <div className="flex gap-2">
+          <button onClick={()=> onSubmit({title, category, description, offeredCredits})} className="bg-green-600 text-white px-3 py-2 rounded">Post Request</button>
+        </div>
+      </div>
+    </div>
+  );
+}
+
+function ProfileEditor({ user, onSave }) {
+  const [name, setName] = useState(user.name || "");
+  const [bio, setBio] = useState(user.bio || "");
+  const [skills, setSkills] = useState((user.skills || []).join(", "));
+  const [verified, setVerified] = useState(user.verified || false);
+
+  return (
+    <div>
+      <h3 className="font-semibold mb-3">Edit Profile</h3>
+      <div className="space-y-3">
+        <input value={name} onChange={e=>setName(e.target.value)} className="w-full border px-3 py-2 rounded" />
+        <textarea value={bio} onChange={e=>setBio(e.target.value)} className="w-full border px-3 py-2 rounded" />
+        <input value={skills} onChange={e=>setSkills(e.target.value)} placeholder="Comma-separated skills (e.g. Tutoring, Gardening)" className="w-full border px-3 py-2 rounded" />
+        <div className="flex items-center gap-2">
+          <input id="ver" type="checkbox" checked={verified} onChange={e=>setVerified(e.target.checked)} />
+          <label htmlFor="ver" className="text-sm">Mark as verified (simulation)</label>
+        </div>
+        <div className="flex gap-2">
+          <button onClick={()=> onSave({ name, bio, skills: skills.split(',').map(s=>s.trim()).filter(Boolean), verified })} className="bg-indigo-600 text-white px-3 py-2 rounded">Save</button>
+        </div>
+      </div>
+    </div>
+  );
+}
